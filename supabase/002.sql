@@ -1,0 +1,31 @@
+alter table profiles add suspended boolean not null default false, add provider text;
+update profiles p set provider=u.raw_app_meta_data->>'provider' from auth.users u where u.id=p.id;
+create or replace function new_user() returns trigger language plpgsql security definer set search_path=public as $$ begin insert into profiles(id,email,full_name,provider) values(new.id,new.email,new.raw_user_meta_data->>'full_name',new.raw_app_meta_data->>'provider'); return new; end $$;
+create or replace function is_admin() returns boolean language sql security definer stable set search_path=public as $$ select exists(select 1 from profiles where id=auth.uid() and role='admin' and not suspended) $$;
+create function active() returns boolean language sql security definer stable set search_path=public as $$ select exists(select 1 from profiles where id=auth.uid() and not suspended) $$;
+create table purchases(id uuid primary key default gen_random_uuid(), user_id uuid not null references profiles, ebook_id uuid not null references ebooks on delete restrict, amount numeric(10,2) not null, order_id text not null unique, status text not null default 'created' check(status in('created','paid')), created_at timestamptz default now(), paid_at timestamptz);
+create index on purchases(user_id, ebook_id);
+create table wishlist(user_id uuid default auth.uid() references profiles on delete cascade, ebook_id uuid references ebooks on delete cascade, primary key(user_id,ebook_id));
+create table reviews(user_id uuid default auth.uid() references profiles on delete cascade, ebook_id uuid references ebooks on delete cascade, rating int not null check(rating between 1 and 5), comment text check(length(comment)<=2000), primary key(user_id,ebook_id));
+create table audit_logs(id bigint generated always as identity primary key, admin_id uuid, action text, table_name text, row_id text, created_at timestamptz default now());
+alter table purchases enable row level security;
+alter table wishlist enable row level security;
+alter table reviews enable row level security;
+alter table audit_logs enable row level security;
+create function owns(book uuid) returns boolean language sql security definer stable set search_path=public as $$ select active() and exists(select 1 from purchases where user_id=auth.uid() and ebook_id=book and status='paid') $$;
+create policy own on purchases for select using(user_id=auth.uid() or is_admin());
+create policy own on wishlist for all using(user_id=auth.uid() and active()) with check(user_id=auth.uid() and active());
+create policy read on reviews for select using(true);
+create policy add on reviews for insert with check(user_id=auth.uid() and owns(ebook_id));
+create policy edit on reviews for update using(user_id=auth.uid()) with check(user_id=auth.uid() and owns(ebook_id));
+create policy remove on reviews for delete using(user_id=auth.uid() or is_admin());
+create policy bought on ebooks for select using(owns(id));
+create policy buyer_download on storage.objects for select using(bucket_id='books' and exists(select 1 from public.ebooks e where e.pdf_path=objects.name and public.owns(e.id)));
+create policy read on audit_logs for select using(is_admin());
+create function audit() returns trigger language plpgsql security definer set search_path=public as $$ begin
+ if auth.uid() is not null then insert into audit_logs(admin_id,action,table_name,row_id) values(auth.uid(),tg_op,tg_table_name,(case when tg_op='DELETE' then to_jsonb(old) else to_jsonb(new) end)->>'id'); end if; return null; end $$;
+create trigger a1 after insert or update or delete on ebooks for each row execute function audit();
+create trigger a2 after insert or update or delete on ebook_categories for each row execute function audit();
+create trigger a3 after update on profiles for each row execute function audit();
+create function set_suspended(target uuid, value boolean) returns void language plpgsql security definer set search_path=public as $$ begin
+ if not is_admin() or target=auth.uid() then raise exception 'Not allowed'; end if; update profiles set suspended=value where id=target; end $$;

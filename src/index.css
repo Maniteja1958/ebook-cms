@@ -1,0 +1,6 @@
+@import "tailwindcss";
+body{background:#faf7f2;color:#1f2a24}
+@media(prefers-color-scheme:dark){body{background:#141a17;color:#ece8df}select option{background:#141a17}}
+.field{width:100%;border:1px solid #8886;border-radius:.5rem;padding:.55rem .75rem}
+.btn{display:inline-block;background:#1f6f50;color:#fff;border-radius:.5rem;padding:.55rem 1.2rem}
+button{cursor:pointer}button:disabled{opacity:.5}

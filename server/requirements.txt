@@ -1,0 +1,6 @@
+fastapi
+uvicorn
+supabase
+razorpay
+setuptools<81
+python-dotenv
